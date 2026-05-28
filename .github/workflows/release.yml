@@ -1,0 +1,79 @@
+name: Build and Release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Build single-file executable
+        run: bash build.sh --local
+
+      - name: Parse version from changelog
+        id: version
+        run: |
+          version="$(python3 - <<'PY'
+from core.version import get_app_version
+print(get_app_version())
+PY
+          )"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Generate release notes for latest version
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          if [ "$version" = "unknown" ] || [ ! -f CHANGELOG.md ]; then
+            printf '%s\n' 'Release notes unavailable for this build.' > release-notes.md
+            exit 0
+          fi
+          awk -v ver="## v$version" '
+            $0 == ver {found=1; print; next}
+            /^## v/ && found {exit}
+            found {print}
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            printf '%s\n' 'Release notes unavailable for this build.' > release-notes.md
+          fi
+
+      - name: Package tarball
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          rm -rf package
+          mkdir -p package/AmbeRomM
+          cp AmbeRomM.sh AmbeRomM.py package/AmbeRomM/
+          cp -r core package/AmbeRomM/
+          cp -r ui package/AmbeRomM/
+          if [ -f CHANGELOG.md ]; then cp CHANGELOG.md package/AmbeRomM/; fi
+          tar -C package -czf AmberRomM-v${version}.tar-gz AmbeRomM
+
+      - name: Create GitHub release
+        id: create_release
+        uses: actions/create-release@v1
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          release_name: v${{ steps.version.outputs.version }}
+          body_path: release-notes.md
+          commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+
+      - name: Upload release asset
+        uses: actions/upload-release-asset@v1
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: AmberRomM-v${{ steps.version.outputs.version }}.tar-gz
+          asset_name: AmberRomM-v${{ steps.version.outputs.version }}.tar-gz
+          asset_content_type: application/gzip

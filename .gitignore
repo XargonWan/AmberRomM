@@ -1,0 +1,10 @@
+.cache
+*.bake
+__pycache__
+roms
+*.log
+TODO.md
+.pytest_cache
+*.bak
+*.tmp
+[.]venv
